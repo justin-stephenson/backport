@@ -2,8 +2,8 @@
 set -e -o pipefail
 
 # Usage
-if [ "$#" -ne 5 ]; then
-  echo "Usage: $0 <github-repo> <pr-id> <target-branch> <fork-user> <fork-token>" >&2
+if [ "$#" -ne 7 ]; then
+  echo "Usage: $0 <github-repo> <pr-id> <target-branch> <fork-user> <fork-token> <include-labels> <set-labels>" >&2
   exit 1
 fi
 
@@ -18,6 +18,8 @@ PR_ID=$2
 TARGET=$3
 FORK_USER=$4
 FORK_TOKEN=$5
+INCLUDE_LABELS=$6
+SET_LABELS=$7
 
 OWNER=`echo "$GITHUB_REPOSITORY" | cut -d / -f 1`
 REPOSITORY=`echo "$GITHUB_REPOSITORY" | cut -d / -f 2`
@@ -27,6 +29,7 @@ PR_BODY=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json body --jq .body`
 PR_AUTHOR=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json author --jq .author.login`
 PR_REVIEWERS=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json reviews --jq '.reviews.[] | select(.state == "APPROVED" and .authorAssociation != "NONE") | .author.login' | sort | uniq`
 PR_ASSIGNEES=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json assignees --jq .assignees.[].login`
+PR_LABELS=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json labels --jq .labels.[].name`
 PR_COMMITS=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json commits --jq '.commits.[] | "* \(.oid) - \(.messageHeadline)"'`
 PR_COMMITS_COUNT=`echo "$PR_COMMITS" | wc -l`
 PR_MERGE_COMMIT=`gh pr view --repo "$OWNER/$REPOSITORY" "$PR_ID" --json mergeCommit --jq '.mergeCommit.oid'`
@@ -44,6 +47,9 @@ echo "GitHub Pull Request: $PR_URL"
 echo "Title: $PR_TITLE"
 echo "Author: $PR_AUTHOR"
 echo "Assignees: `echo $PR_ASSIGNEES | tr '\n' ' '`"
+echo "Pull Request Labels: `echo $PR_LABELS | tr '\n' ' '`"
+echo "Include Labels: $INCLUDE_LABELS"
+echo "Set Labels: $SET_LABELS"
 echo "Reviewers: `echo $PR_REVIEWERS | tr '\n' ' '`"
 echo "Base Branch: $BASE_BRANCH"
 echo "Requesting Backport To: $TARGET"
@@ -157,6 +163,29 @@ pr_create_args+=`echo $PR_REVIEWERS | tr ' ' '\n' | xargs -I{} echo -n "--review
 if [ "$has_conflict" -eq 1 ]; then
     pr_create_args+="--draft "
 fi
+
+# Add labels
+while read -r pr_line; do
+    while read -r inc_line; do
+        if [[ "$pr_line" == "$inc_line" ]]; then
+            if [[ "$inc_line" == *" "* ]]; then
+                pr_create_args+="--label \"$inc_line\" "
+            else
+                pr_create_args+="--label $inc_line "
+            fi
+        fi
+    done <<< "$INCLUDE_LABELS"
+done <<< "$PR_LABELS"
+
+while read -r set_line; do
+    if [[ -n "$set_line" && "$set_line" != $'\n' ]]; then
+        if [[ "$set_line" == *" "* ]]; then
+            pr_create_args+="--label \"$set_line\" "
+        else
+            pr_create_args+="--label $set_line "
+        fi
+    fi
+done <<< "$SET_LABELS"
 
 gh pr create $pr_create_args \
     --base "$TARGET" \
